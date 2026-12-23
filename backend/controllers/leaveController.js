@@ -1,4 +1,5 @@
 
+const Activity = require("../models/Activity");
 const Leave = require("../models/Leave");
 const Employee = require("../models/Employee");
 
@@ -56,6 +57,14 @@ const applyLeave = async (req, res) => {
             reason
         });
 
+        // Record activity
+        await Activity.create({
+            employee: employee._id,
+            performedBy: req.user._id,
+            action: "Leave Applied",
+            description: `${employee.name} applied for ${leaveType}`
+        });
+
         return res.status(201).json({
             success: true,
             message: "Leave application submitted successfully",
@@ -71,6 +80,7 @@ const applyLeave = async (req, res) => {
         });
     }
 };
+
 
 // Get My Leave Applications
 const getMyLeaves = async (req, res) => {
@@ -106,7 +116,97 @@ const getMyLeaves = async (req, res) => {
     }
 };
 
+
+// Get All Leave Requests (HR / Manager)
+const getAllLeaves = async (req, res) => {
+    try {
+        const leaves = await Leave.find()
+            .populate("employee", "name email employeeId department")
+            .populate("reviewedBy", "name email")
+            .sort({ createdAt: -1 });
+
+        return res.status(200).json({
+            success: true,
+            count: leaves.length,
+            leaves
+        });
+
+    } catch (error) {
+        console.error("Get All Leaves Error:", error);
+
+        return res.status(500).json({
+            success: false,
+            message: "Internal Server Error"
+        });
+    }
+};
+
+
+// Update Leave Status (HR / Manager)
+const updateLeaveStatus = async (req, res) => {
+    try {
+        const { status } = req.body;
+
+        if (!["Approved", "Rejected"].includes(status)) {
+            return res.status(400).json({
+                success: false,
+                message: "Status must be Approved or Rejected"
+            });
+        }
+
+        const leave = await Leave.findById(req.params.id);
+
+        if (!leave) {
+            return res.status(404).json({
+                success: false,
+                message: "Leave request not found"
+            });
+        }
+
+        if (leave.status !== "Pending") {
+            return res.status(400).json({
+                success: false,
+                message: "This leave request has already been reviewed"
+            });
+        }
+
+        leave.status = status;
+        leave.reviewedBy = req.user._id;
+
+        await leave.save();
+
+        const employee = await Employee.findById(leave.employee);
+
+        // Record activity
+        await Activity.create({
+            employee: leave.employee,
+            performedBy: req.user._id,
+            action: status === "Approved"
+                ? "Leave Approved"
+                : "Leave Rejected",
+            description: `${employee?.name || "Employee"}'s leave was ${status.toLowerCase()}`
+        });
+
+        return res.status(200).json({
+            success: true,
+            message: `Leave ${status} successfully`,
+            leave
+        });
+
+    } catch (error) {
+        console.error("Update Leave Status Error:", error);
+
+        return res.status(500).json({
+            success: false,
+            message: "Internal Server Error"
+        });
+    }
+};
+
+
 module.exports = {
     applyLeave,
-    getMyLeaves
+    getMyLeaves,
+    getAllLeaves,
+    updateLeaveStatus
 };

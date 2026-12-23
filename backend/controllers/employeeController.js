@@ -1,7 +1,21 @@
-
 const Employee = require("../models/Employee");
+const Activity = require("../models/Activity");
 
-// Add New Employee
+// Helper: Log activity without failing the main operation
+const logActivity = async (employee, performedBy, action, description) => {
+    try {
+        await Activity.create({
+            employee: employee?._id || null,
+            performedBy: performedBy || null,
+            action,
+            description
+        });
+    } catch (error) {
+        console.error("Activity logging failed:", error.message);
+    }
+};
+
+// ADD EMPLOYEE
 const addEmployee = async (req, res) => {
     try {
         const {
@@ -15,28 +29,30 @@ const addEmployee = async (req, res) => {
             salary
         } = req.body;
 
-        // Validate required fields
         if (
-            !employeeId ||
-            !name ||
-            !email ||
-            !phone ||
-            !department ||
-            !designation ||
-            !joiningDate ||
+            !employeeId || !name || !email || !phone ||
+            !department || !designation || !joiningDate ||
             salary === undefined
         ) {
             return res.status(400).json({
                 success: false,
-                message: "Please fill all required fields"
+                message: "All employee fields are required"
             });
         }
 
-        // Check duplicate employee ID or email
+        if (!Number.isFinite(Number(salary)) || Number(salary) < 0) {
+            return res.status(400).json({
+                success: false,
+                message: "Please enter a valid salary"
+            });
+        }
+
+        const normalizedEmail = email.trim().toLowerCase();
+
         const existingEmployee = await Employee.findOne({
             $or: [
-                { employeeId },
-                { email: email.trim().toLowerCase() }
+                { employeeId: employeeId.trim() },
+                { email: normalizedEmail }
             ]
         });
 
@@ -47,65 +63,82 @@ const addEmployee = async (req, res) => {
             });
         }
 
-        // Create employee
         const employee = await Employee.create({
-            employeeId,
+            employeeId: employeeId.trim(),
             name,
-            email: email.trim().toLowerCase(),
+            email: normalizedEmail,
             phone,
             department,
             designation,
             joiningDate,
-            salary
+            salary: Number(salary)
         });
 
-        return res.status(201).json({
+        await logActivity(
+            employee,
+            req.user._id,
+            "Employee Added",
+            `${employee.name} was added to the employee records`
+        );
+
+        res.status(201).json({
             success: true,
             message: "Employee added successfully",
             employee
         });
 
     } catch (error) {
-        console.error("Add Employee Error:", error);
-
-        return res.status(500).json({
+        res.status(500).json({
             success: false,
-            message: "Internal Server Error"
+            message: error.message
         });
     }
 };
 
-// Get All Employees
+// GET ALL EMPLOYEES + SEARCH
 const getEmployees = async (req, res) => {
     try {
-        const employees = await Employee.find().sort({
+        const { search, status, department } = req.query;
+
+        const filter = {};
+
+        if (search && search.trim()) {
+            const keyword = search.trim();
+
+            filter.$or = [
+                { employeeId: { $regex: keyword, $options: "i" } },
+                { name: { $regex: keyword, $options: "i" } },
+                { email: { $regex: keyword, $options: "i" } },
+                { department: { $regex: keyword, $options: "i" } },
+                { designation: { $regex: keyword, $options: "i" } }
+            ];
+        }
+
+        if (status) filter.status = status;
+        if (department) filter.department = department;
+
+        const employees = await Employee.find(filter).sort({
             createdAt: -1
         });
 
-        return res.status(200).json({
+        res.status(200).json({
             success: true,
             count: employees.length,
             employees
         });
 
     } catch (error) {
-        return res.status(500).json({
+        res.status(500).json({
             success: false,
-            message: "Internal Server Error"
+            message: error.message
         });
-    }   
+    }
 };
 
-const updateEmployee = async (req, res) => {
+// GET SINGLE EMPLOYEE
+const getEmployeeById = async (req, res) => {
     try {
-        const employee = await Employee.findByIdAndUpdate(
-            req.params.id,
-            req.body,
-            {
-                new: true,          
-                runValidators: true
-            }
-        );
+        const employee = await Employee.findById(req.params.id);
 
         if (!employee) {
             return res.status(404).json({
@@ -114,26 +147,89 @@ const updateEmployee = async (req, res) => {
             });
         }
 
-        return res.status(200).json({
+        res.status(200).json({
+            success: true,
+            employee
+        });
+
+    } catch (error) {
+        res.status(500).json({
+            success: false,
+            message: error.message
+        });
+    }
+};
+
+// UPDATE EMPLOYEE
+const updateEmployee = async (req, res) => {
+    try {
+        const employee = await Employee.findById(req.params.id);
+
+        if (!employee) {
+            return res.status(404).json({
+                success: false,
+                message: "Employee not found"
+            });
+        }
+
+        const allowedFields = [
+            "name",
+            "email",
+            "phone",
+            "department",
+            "designation",
+            "joiningDate",
+            "salary",
+            "status"
+        ];
+
+        for (const field of allowedFields) {
+            if (req.body[field] !== undefined) {
+                employee[field] = req.body[field];
+            }
+        }
+
+        if (employee.email) {
+            employee.email = employee.email.trim().toLowerCase();
+        }
+
+        if (
+            !Number.isFinite(Number(employee.salary)) ||
+            Number(employee.salary) < 0
+        ) {
+            return res.status(400).json({
+                success: false,
+                message: "Please enter a valid salary"
+            });
+        }
+
+        await employee.save();
+
+        await logActivity(
+            employee,
+            req.user._id,
+            "Employee Updated",
+            `${employee.name}'s details were updated`
+        );
+
+        res.status(200).json({
             success: true,
             message: "Employee updated successfully",
             employee
         });
 
     } catch (error) {
-        return res.status(500).json({
+        res.status(500).json({
             success: false,
-            message: "Internal Server Error"
+            message: error.message
         });
     }
 };
 
-// Delete Employee
+// DELETE EMPLOYEE
 const deleteEmployee = async (req, res) => {
     try {
-        const employee = await Employee.findByIdAndDelete(
-            req.params.id
-        );
+        const employee = await Employee.findById(req.params.id);
 
         if (!employee) {
             return res.status(404).json({
@@ -142,15 +238,24 @@ const deleteEmployee = async (req, res) => {
             });
         }
 
-        return res.status(200).json({
+        await logActivity(
+            employee,
+            req.user._id,
+            "Employee Deleted",
+            `${employee.name} was deleted from employee records`
+        );
+
+        await Employee.findByIdAndDelete(req.params.id);
+
+        res.status(200).json({
             success: true,
             message: "Employee deleted successfully"
         });
 
     } catch (error) {
-        return res.status(500).json({
+        res.status(500).json({
             success: false,
-            message: "Internal Server Error"
+            message: error.message
         });
     }
 };
@@ -158,6 +263,7 @@ const deleteEmployee = async (req, res) => {
 module.exports = {
     addEmployee,
     getEmployees,
+    getEmployeeById,
     updateEmployee,
     deleteEmployee
 };

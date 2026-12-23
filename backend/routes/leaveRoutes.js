@@ -4,15 +4,36 @@ const router = express.Router();
 
 const {
     applyLeave,
-    getMyLeaves
+    getMyLeaves,
+    getAllLeaves,
+    updateLeaveStatus
 } = require("../controllers/leaveController");
 
-const { protect } = require("../middleware/authMiddleware");
+const {
+    protect,
+    authorizeRoles
+} = require("../middleware/authMiddleware");
 
-// Apply for Leave
+// Employee applies for leave
 router.post("/", protect, applyLeave);
 
-// Get My Leaves
+// Employee checks own leaves
 router.get("/my-leaves", protect, getMyLeaves);
+
+// HR and Manager check all employees' leaves
+router.get(
+    "/all",
+    protect,
+    authorizeRoles("HR", "Manager"),
+    getAllLeaves
+);
+
+// HR and Manager approve/reject leave
+router.patch(
+    "/:id/status",
+    protect,
+    authorizeRoles("HR", "Manager"),
+    updateLeaveStatus
+);
 
 module.exports = router;

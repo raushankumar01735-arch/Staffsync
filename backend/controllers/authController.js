@@ -1,32 +1,39 @@
-const jwt = require("jsonwebtoken");
 const User = require("../models/User");
 const bcrypt = require("bcryptjs");
+const jwt = require("jsonwebtoken");
 
-// Register User
+const generateToken = (user) => {
+    return jwt.sign(
+        {
+            id: user._id,
+            role: user.role
+        },
+        process.env.JWT_SECRET,
+        { expiresIn: "7d" }
+    );
+};
+
+// REGISTER
 const registerUser = async (req, res) => {
     try {
-        // Check request body
-        if (!req.body) {
-            return res.status(400).json({
-                success: false,
-                message: "Request body is missing"
-            });
-        }
-        
         const { name, email, password, department } = req.body;
 
-        // Validate required fields
         if (!name || !email || !password) {
             return res.status(400).json({
                 success: false,
-                message: "Please fill all required fields"
+                message: "Name, email and password are required"
             });
         }
 
-        // Normalize email
+        if (password.length < 6) {
+            return res.status(400).json({
+                success: false,
+                message: "Password must be at least 6 characters"
+            });
+        }
+
         const normalizedEmail = email.trim().toLowerCase();
 
-        // Check existing user
         const existingUser = await User.findOne({
             email: normalizedEmail
         });
@@ -38,21 +45,19 @@ const registerUser = async (req, res) => {
             });
         }
 
-        // Hash password
         const hashedPassword = await bcrypt.hash(password, 10);
 
-        // Create new user
         const user = await User.create({
-            name: name.trim(),
+            name,
             email: normalizedEmail,
             password: hashedPassword,
             department: department || "General",
             role: "Employee"
         });
 
-        return res.status(201).json({
+        res.status(201).json({
             success: true,
-            message: "User registered successfully",
+            message: "Registration successful",
             user: {
                 id: user._id,
                 name: user.name,
@@ -63,43 +68,27 @@ const registerUser = async (req, res) => {
         });
 
     } catch (error) {
-        console.error("Registration Error:", error);
-
-        // Duplicate email error
-        if (error.code === 11000) {
-            return res.status(409).json({
-                success: false,
-                message: "Email already exists"
-            });
-        }
-
-        return res.status(500).json({
+        res.status(500).json({
             success: false,
-            message: error.message || "Internal Server Error"
+            message: error.message
         });
     }
 };
-// Login User
+
+// LOGIN
 const loginUser = async (req, res) => {
     try {
         const { email, password } = req.body;
-if (!req.body) {
-    return res.status(400).json({
-        success: false,
-        message: "Request body is missing"
-    });
-}
-        // Check required fields
+
         if (!email || !password) {
             return res.status(400).json({
                 success: false,
-                message: "Please enter email and password"
+                message: "Email and password are required"
             });
         }
 
-        // Find user by email
         const user = await User.findOne({
-            email: email.toLowerCase().trim()
+            email: email.trim().toLowerCase()
         });
 
         if (!user) {
@@ -109,8 +98,17 @@ if (!req.body) {
             });
         }
 
-        // Compare password
-        const isMatch = await bcrypt.compare(password, user.password);
+        if (!user.isActive) {
+            return res.status(403).json({
+                success: false,
+                message: "Your account is inactive"
+            });
+        }
+
+        const isMatch = await bcrypt.compare(
+            password,
+            user.password
+        );
 
         if (!isMatch) {
             return res.status(401).json({
@@ -119,18 +117,9 @@ if (!req.body) {
             });
         }
 
-        // Generate JWT token
-        const token = jwt.sign(
-            {
-                id: user._id,
-                role: user.role
-            },
-            process.env.JWT_SECRET,
-            { expiresIn: "1d" }
-        );
+        const token = generateToken(user);
 
-        // Send response
-        return res.status(200).json({
+        res.status(200).json({
             success: true,
             message: "Login successful",
             token,
@@ -144,32 +133,23 @@ if (!req.body) {
         });
 
     } catch (error) {
-        console.error("Login Error:", error);
-
-        return res.status(500).json({
+        res.status(500).json({
             success: false,
-            message: "Internal Server Error"
+            message: error.message
         });
     }
 };
 
-// Get Logged-in User Profile
+// GET LOGGED-IN USER PROFILE
 const getProfile = async (req, res) => {
-    try {
-        return res.status(200).json({
-            success: true,
-            message: "Profile fetched successfully",
-            user: req.user
-        });
-
-    } catch (error) {
-        console.error("Profile Error:", error);
-
-        return res.status(500).json({
-            success: false,
-            message: "Internal Server Error"
-        });
-    }
+    res.status(200).json({
+        success: true,
+        user: req.user
+    });
 };
 
-module.exports = { registerUser, loginUser, getProfile };
+module.exports = {
+    registerUser,
+    loginUser,
+    getProfile
+};
